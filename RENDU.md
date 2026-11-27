@@ -53,9 +53,9 @@
 ## Exercice 6 — Portainer & Mario
 
 12. URL publique de votre Mario :
-    >
+    > https://legendary-space-doodle-7v76rpq4w5wj2r65r-8585.app.github.dev/
 13. Retrouvez le Deployment `mario` en ligne de commande. Portainer et `kubectl` parlent-ils au même composant ? Lequel ?
-    >
+    > Non, c'est un Deployment normal, comme ceux créés avec kubectl. La seule différence : Portainer a ajouté ses propres labels (`io.portainer.kubernetes.application...`) pour savoir que c'est lui qui l'a créé.
 
 ## Bonus (facultatif)
 
