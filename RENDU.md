@@ -10,52 +10,59 @@
 ## Exercice 1 — Cluster
 
 1. Combien de nœuds affiche `kubectl get nodes` ? Quel est le rôle de chacun ?
-   > 3 nœuds. `k3d-lab-server-0` est le control-plane : il gère le cluster (API, scheduler, état). `k3d-lab-agent-0` et `k3d-lab-agent-1` sont les workers : ils exécutent les pods.
+   > Il y a 3 nœuds. `k3d-lab-server-0` est le control-plane, c'est lui qui gère le cluster. `k3d-lab-agent-0` et `k3d-lab-agent-1` sont les workers, ce sont eux qui font tourner les pods.
+
 2. Que montre `docker ps` ? Qu'est-ce qu'un « nœud » dans k3d, concrètement ?
-   > 4 conteneurs : un par nœud (image `rancher/k3s`) et un load balancer (`k3d-lab-serverlb`) qui redirige le port 8081 vers le port 80 du cluster et le port 39035 vers l'API (6443). Concrètement, un nœud k3d est un conteneur Docker qui fait tourner k3s.
+   > On voit 4 conteneurs : un pour chaque nœud, plus un load balancer (`k3d-lab-serverlb`) qui sert de porte d'entrée au cluster. Dans k3d, un nœud est simplement un conteneur Docker dans lequel tourne k3s.
 
 ## Exercice 2 — Premier déploiement
 
 3. Quels objets Kubernetes ont été créés par `kubectl create deployment` ? (indice : `kubectl get all`)
-   > Trois objets : un Deployment (`web`), qui a créé un ReplicaSet (`web-68d995574f`), qui a créé un Pod (`web-68d995574f-dxwvn`) où tourne nginx. Le Service `web` (ClusterIP 10.43.67.73, port 80) vient de la commande `kubectl expose`, pas de `create deployment`.
+   > Un Deployment `web`, qui a créé un ReplicaSet, qui a lui-même créé un Pod avec nginx. Le Service `web`, lui, vient de la commande `kubectl expose`.
 
 4. Vous avez supprimé le pod `web-...` : que s'est-il passé, et pourquoi ?
-   > Le pod `web-68d995574f-dxwvn` est passé en `Terminating`, et aussitôt un nouveau pod avec un nom différent (`web-68d995574f-fp9dl`) a été créé : Pending, puis ContainerCreating, puis Running en 5 secondes. Le ReplicaSet doit maintenir 1 pod en vie (état désiré). Il a vu qu'il en manquait un (état réel) et l'a recréé : c'est la boucle de réconciliation.
+   > Le pod a été supprimé, et un nouveau pod avec un autre nom a été recréé tout de suite. C'est le ReplicaSet qui fait ça : il doit toujours garder 1 pod en marche, donc dès qu'il en manque un, il le recrée.
 
 ## Exercice 3 — Modifier un conteneur en direct
 
 5. Après suppression du pod, votre message « Bienvenue... » a-t-il survécu ? Pourquoi ?
-   > Non, la page « Welcome to nginx! » d'origine est revenue. Le système de fichiers d'un conteneur est éphémère : le nouveau pod créé par le ReplicaSet repart de l'image `nginx` d'origine. La modification faite à la main dans l'ancien conteneur a disparu avec lui.
+   > Non, la page nginx de base est revenue. Les modifications faites dans un conteneur ne sont pas gardées : le nouveau pod repart de l'image nginx d'origine.
+
 6. Pourquoi le `port-forward` a-t-il cessé de fonctionner après la suppression du pod ?
-   > Un `port-forward` vers un Service s'attache en réalité à un seul pod, choisi au lancement. Quand ce pod est supprimé, le tunnel pointe vers un pod qui n'existe plus et ne bascule pas sur le nouveau. L'erreur n'apparaît dans `/tmp/web.log` qu'au moment où on recharge la page. Il faut relancer le tunnel pour qu'il s'attache au nouveau pod.
+   > Parce que le `port-forward` est relié à un pod précis. Quand ce pod est supprimé, le tunnel ne mène plus nulle part, il faut le relancer.
 
 ## Exercice 4 — Déclaratif
 
 7. Quelle différence entre `kubectl create` et `kubectl apply` ?
-   > `kubectl create` est impératif : il crée une ressource et échoue si elle existe déjà. `kubectl apply` est déclaratif : on lui donne un fichier YAML qui décrit l'état voulu, et il crée la ressource ou la met à jour pour qu'elle corresponde au fichier. On peut le relancer après chaque modification.
+   > `create` crée une ressource une seule fois, et donne une erreur si elle existe déjà. `apply` part d'un fichier YAML : il crée la ressource ou la met à jour pour qu'elle corresponde au fichier, et on peut le relancer autant de fois qu'on veut.
+
 8. À quoi sert le `selector` d'un Service ? Que se passe-t-il s'il ne correspond à aucun pod ?
-   > Le `selector` indique au Service vers quels pods envoyer le trafic : ceux qui ont le label correspondant (ici `app: site`). S'il ne correspond à aucun pod, le Service n'a aucun endpoint (`kubectl get endpoints site` est vide), et le trafic n'arrive nulle part : la page ne s'affiche pas.
+   > Il indique au Service à quels pods envoyer le trafic, grâce à leurs labels (ici `app: site`). S'il ne trouve aucun pod, le Service n'envoie le trafic nulle part et le site ne s'affiche pas.
 
 ## Exercice 5 — Scaling & mises à jour
 
 9. Sur quels nœuds se trouvent vos 3 réplicas ? Collez la sortie de `kubectl get pods -l app=site -o wide`.
    ```
-
+   NAME                   READY   STATUS    RESTARTS   AGE     IP          NODE               NOMINATED NODE   READINESS GATES
+   site-75775484b-jgsmw   1/1     Running   0          5m44s   10.42.1.6   k3d-lab-agent-0    <none>           <none>
+   site-75775484b-t48b9   1/1     Running   0          34s     10.42.2.7   k3d-lab-agent-1    <none>           <none>
+   site-75775484b-ztg95   1/1     Running   0          34s     10.42.0.5   k3d-lab-server-0   <none>           <none>
    ```
-   Le scheduler a réparti les 3 pods sur les 3 nœuds, un par nœud : `k3d-lab-agent-0`, `k3d-lab-agent-1` et `k3d-lab-server-0`. Avec k3s, le control-plane peut aussi recevoir des pods. Chaque pod a une IP dans le sous-réseau de son nœud (10.42.0.x, 10.42.1.x, 10.42.2.x). Si un nœud tombe, les 2 autres pods continuent de servir le site.
-   
+   > Il y a un pod sur chaque nœud. Kubernetes les a répartis tout seul, donc si un nœud tombe, le site continue de marcher.
+
 10. Avec l'image `nginx:9.99`, quel statut avait le pod ? Quelle commande vous a donné la cause ?
-    >Le nouveau pod (`site-fc576997-pksw4`) était en `ImagePullBackOff` (0/1). La cause est apparue avec `kubectl describe pod`, dans la section Events : l'image `nginx:9.99` n'existe pas, le téléchargement échoue et Kubernetes réessaie en boucle.
-    
+    > Le pod était en `ImagePullBackOff`. Avec `kubectl describe pod`, on voit dans les Events que l'image `nginx:9.99` n'existe pas.
+
 11. Pendant la panne, le site restait-il accessible ? Pourquoi ?
-    > Oui. Les 3 anciens pods en `nginx:1.28` sont restés `Running`. Avec le rolling update, Kubernetes ne supprime un ancien pod que quand le nouveau est prêt. Comme le pod 9.99 n'est jamais prêt, le remplacement s'est bloqué et le Service a continué à envoyer le trafic aux anciens pods.
+    > Oui. Kubernetes ne supprime les anciens pods que quand les nouveaux sont prêts. Comme le nouveau pod n'a jamais démarré, les anciens ont continué à faire tourner le site.
 
 ## Exercice 6 — Portainer & Mario
 
 12. URL publique de votre Mario :
     > https://legendary-space-doodle-7v76rpq4w5wj2r65r-8585.app.github.dev/
+
 13. Retrouvez le Deployment `mario` en ligne de commande. Portainer et `kubectl` parlent-ils au même composant ? Lequel ?
-    > Non, c'est un Deployment normal, comme ceux créés avec kubectl. La seule différence : Portainer a ajouté ses propres labels (`io.portainer.kubernetes.application...`) pour savoir que c'est lui qui l'a créé.
+    > Oui, les deux parlent à l'API server de Kubernetes, sur le control-plane. C'est pour ça que le Deployment `mario` créé dans Portainer se retrouve avec `kubectl get deploy mario`. Portainer a juste ajouté ses propres labels (`io.portainer...`).
 
 ## Bonus (facultatif)
 
